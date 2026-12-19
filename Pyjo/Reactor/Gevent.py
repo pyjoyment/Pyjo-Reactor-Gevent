@@ -62,6 +62,14 @@ other greenlets, a server of Pyjoyment among them, run. The reactor cannot run
 in the hub itself, as in a callback of the loop of gevent, where gevent raises
 ``BlockingSwitchOutError``.
 
+A coroutine runs on it as :meth:`Pyjo.Reactor.Pyjo_Reactor.run_coroutine` of
+the base class runs it, without :mod:`asyncio`: an ``async def`` action, a
+subscriber, a hook, a timer or a callback of ``then`` awaits the promises of
+Pyjoyment, and calls a function of gevent, as ``gevent.sleep``, without
+``await``, as a plain callback does. One that needs the event loop of
+:mod:`asyncio`, as one that awaits :func:`asyncio.sleep`, fails with an error
+that names :mod:`Pyjo.Reactor.Gevent`.
+
 A reactor uses the hub of the thread that makes it, so the threads of
 :mod:`Pyjo.Server.Prethread` have hubs of their own, and any number of reactors
 share the hub of a thread. The child of a fork, as a worker of

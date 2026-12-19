@@ -58,6 +58,11 @@ The reactor runs in the greenlet that starts it, and the other greenlets of the
 program run while it waits for events. A blocking request of the user agent
 waits in the greenlet that makes it, without blocking the others.
 
+An `async def` action, subscriber, hook, timer or callback of `then` awaits the
+promises of Pyjoyment and calls the functions of gevent, as `gevent.sleep`,
+without `await`. It runs without asyncio, so one that awaits `asyncio.sleep`
+fails with an error that says so.
+
 gevent runs on libev by default. Its loop of libuv needs
 [cffi](https://pypi.org/project/cffi/):
 
