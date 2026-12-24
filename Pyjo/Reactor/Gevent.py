@@ -108,6 +108,7 @@ import Pyjo.Reactor.Poll
 
 from Pyjo.Reactor import Handle, IOCallback, TimerCallback
 
+import contextvars
 import importlib.metadata
 import os
 import threading
@@ -136,6 +137,7 @@ _get_ident: Callable[[], int] = gevent.monkey.get_original('_thread', 'get_ident
 
 class _Timer(TypedDict):
     cb: TimerCallback | None
+    context: contextvars.Context
     after: float
     recurring: bool
     watcher: Any
@@ -229,7 +231,7 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
         if fd not in self._io:
             self._seq += 1
             self._order[fd] = self._seq
-        self._io[fd] = {'cb': cb, 'mode': 0}
+        self._io[fd] = {'cb': cb, 'context': contextvars.copy_context(), 'mode': 0}
         return self.watch(handle, True, True)
 
     def one_tick(self) -> None:
@@ -397,10 +399,10 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
                 revents = ready[fd]
                 if revents & _READ and (io := self._io.get(fd)) is not None and io['mode'] & _READ:
                     i += 1
-                    self._try('I/O watcher', io['cb'], False)
+                    io['context'].copy().run(self._try, 'I/O watcher', io['cb'], False)
                 if revents & _WRITE and (io := self._io.get(fd)) is not None and io['mode'] & _WRITE:
                     i += 1
-                    self._try('I/O watcher', io['cb'], True)
+                    io['context'].copy().run(self._try, 'I/O watcher', io['cb'], True)
 
         if self._fired:
             fired, self._fired = self._fired, set()
@@ -409,8 +411,10 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
                 if (t := timers.get(id)) is None:
                     continue
 
+                context = t['context']
                 # Recurring timer of no time, which is due again at the next tick
                 if t['recurring']:
+                    context = context.copy()
                     if not t['after']:
                         self._fired.add(id)
 
@@ -420,7 +424,7 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
 
                 if (cb := t['cb']) is not None:
                     i += 1
-                    self._try('Timer', cb)
+                    context.run(self._try, 'Timer', cb)
         return i
 
     # In the hub, from the loop
@@ -458,7 +462,14 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
     def _timer(self, recurring: bool, after: float, cb: TimerCallback) -> str:
         id = self._id()
         self._seq += 1
-        timer: _Timer = {'cb': cb, 'after': after, 'recurring': recurring, 'watcher': None, 'seq': self._seq}
+        timer: _Timer = {
+            'cb': cb,
+            'context': contextvars.copy_context(),
+            'after': after,
+            'recurring': recurring,
+            'watcher': None,
+            'seq': self._seq,
+        }
         self._timers[id] = timer
         self._arm(id, timer)
         return id
