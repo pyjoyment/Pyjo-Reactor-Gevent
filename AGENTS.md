@@ -60,6 +60,13 @@ what each of their loops needed.
   and with its time as its interval, so that `again` restarts it with
   `ev_timer_again` or `uv_timer_again`; the callback stops one that is not
   recurring.
+- A callback runs in the context of `contextvars` in which it is given, as in
+  `Pyjo.Reactor.Poll`, which `_io` and `_timers` keep next to it, as the
+  greenlet that runs the reactor has a context of its own. A handle and a
+  recurring timer run in a copy of it each time, so that a variable that one
+  run sets is not there in the next one. The context is the one of the greenlet
+  while the callback runs, so a callback that waits for gevent keeps it, and
+  the greenlets that run meanwhile do not see it.
 - The callbacks of the loop refer to the reactor weakly, as the loop lives as
   long as the thread, and a finalizer stops the watchers of a reactor that is
   freed, in the thread of the hub, with `run_callback_threadsafe` from
