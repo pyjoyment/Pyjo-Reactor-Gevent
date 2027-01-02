@@ -93,6 +93,14 @@ what each of their loops needed.
   of Python, and the handler of Python runs before the callback of its
   watcher, which runs code of Python. libuv checks the signals only every 300
   milliseconds itself.
+- Ctrl-C while the hub waits would raise `KeyboardInterrupt` in the hub, which
+  prints it before it raises it in the main greenlet. `Pyjo.IOLoop` and
+  `Pyjo.Promise.wait` set a handler of `SIGINT` of their own where
+  `_interruptible` is true, which calls `_interrupt`: it sets `_interrupted`
+  and wakes up the greenlet of the reactor with `run_callback_threadsafe`, and
+  `one_tick` raises `KeyboardInterrupt` before it waits again. It is true in the
+  main greenlet only, as gevent gives `KeyboardInterrupt` to that one, and a
+  server in another greenlet would take it from the program.
 - libuv sets a handle to the non-blocking mode when it makes the watcher, and
   never back, which a terminal shares with the shell, so the reactor sets a
   handle that was blocking back after `loop.io`, as Pyjo-Reactor-Uvloop does.

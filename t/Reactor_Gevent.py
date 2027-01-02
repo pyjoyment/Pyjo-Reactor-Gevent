@@ -21,6 +21,7 @@ import signal  # noqa: E402
 import socket  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import textwrap  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 import weakref  # noqa: E402
@@ -514,6 +515,59 @@ with subtest('next_tick from a signal handler'):
     is_ok(err, None, 'no error')
     ok(ticks, 'callbacks of the signal handler')
     reactor.reset()
+
+
+# Not in Mojolicious: Ctrl-C while the hub waits, which would print KeyboardInterrupt before it raises it in the main
+# greenlet, in a process of its own for its standard error; the main greenlet gets it also when a server runs in another
+with subtest('Ctrl-C'):
+    script = """
+        import Pyjo.IOLoop
+
+        import signal
+        import threading
+
+        import gevent
+
+
+        def interrupt():
+            main = threading.main_thread().ident
+            threading.Timer(0.2, lambda: signal.pthread_kill(main, signal.SIGINT)).start()
+
+
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        id = Pyjo.IOLoop.timer(10, lambda loop: loop.stop())
+        interrupt()
+        try:
+            Pyjo.IOLoop.start()
+        except KeyboardInterrupt:
+            print('interrupted', flush=True)
+        if %r:
+            greenlet = gevent.spawn(Pyjo.IOLoop.start)
+            interrupt()
+            try:
+                greenlet.join()
+            except KeyboardInterrupt:
+                print('main greenlet', flush=True)
+            greenlet.kill()
+    """
+
+    def run(other):
+        return subprocess.run(
+            [sys.executable, '-c', textwrap.dedent(script) % other],
+            env={**os.environ, 'PYJO_REACTOR': 'Pyjo.Reactor.Gevent'},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    if not hasattr(signal, 'pthread_kill'):
+        skip('signal.pthread_kill is required', 2)
+    else:
+        is_ok(run(True).stdout, 'interrupted\nmain greenlet\n', 'KeyboardInterrupt in the main greenlet')
+        if not hasattr(Pyjo.Reactor.object, '_interruptible'):
+            skip('a newer Pyjoyment is required', 1)
+        else:
+            is_ok(run(False).stderr, '', 'nothing printed')
 
 
 # Not in Mojolicious: the hub of gevent, which is what the reactor adds to Pyjo.Reactor.Poll; any number of reactors on
