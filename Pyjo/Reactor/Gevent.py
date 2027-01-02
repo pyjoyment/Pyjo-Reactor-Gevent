@@ -190,6 +190,10 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
         self._waiting: list[Any] = []
         self._woken = False
 
+        # Whether one_tick runs, and an INT that came then
+        self._ticking = False
+        self._interrupted = False
+
         # The watchers of the loop are not referenced, so that the reactor does not keep a program of gevent alive when
         # it does not run; one of these timers is, while a greenlet waits, so that the hub does not end, and wakes it up
         # as the reactor of poll wakes up at least every half a second, or after one iteration of the loop, which polls
@@ -242,6 +246,7 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
         Run reactor until an event occurs or no events are being watched
         anymore, while the other greenlets run.
         """
+        ticking, self._ticking = self._ticking, True
         running = self._running
         if not running:
             self._running = 1
@@ -257,9 +262,14 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
                 if not len(self._timers) and not len(self._io):
                     return self.stop()
 
+                # An INT that came in a callback, in the wait or before it
+                if self._interrupted:
+                    raise KeyboardInterrupt
+
                 self._wait(0 if self._ready or self._fired else 0.5)
                 i = self._dispatch()
         finally:
+            self._ticking = ticking
             if not running:
                 self._running = running
 
@@ -426,6 +436,18 @@ class Pyjo_Reactor_Gevent(Pyjo.Reactor.Poll.object):
                     i += 1
                     context.run(self._try, 'Timer', cb)
         return i
+
+    # An INT of Ctrl-C while one_tick runs, from the handler of the signal, in any greenlet, as the hub, which would print
+    # KeyboardInterrupt before it raises it in the main greenlet: it wakes up the greenlet of the reactor, which raises
+    # it. Only where that one is the main greenlet, as an INT is not for a server in another one
+    def _interruptible(self) -> bool:
+        return getcurrent().parent is None
+
+    def _interrupt(self) -> bool:
+        if self._ticking:
+            self._interrupted = True
+            self._wake()
+        return self._ticking
 
     # In the hub, from the loop
     def _io_ready(self, fd: int, revents: int) -> None:
